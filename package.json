@@ -9,6 +9,7 @@
     "dev:server": "npm run dev --prefix server",
     "dev:all": "concurrently -n web,api -c green,blue \"npm run dev\" \"npm run dev:server\"",
     "build": "vite build",
+    "audit:frontend": "node scripts/audit-frontend.mjs",
     "preview": "vite preview",
     "server:start": "npm run start --prefix server",
     "test:e2e": "playwright test"

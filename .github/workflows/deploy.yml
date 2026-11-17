@@ -108,7 +108,7 @@ jobs:
         run: npm ci
 
       - name: Audit frontend dependencies
-        run: npm audit --audit-level=high
+        run: npm run audit:frontend
 
       - name: Install backend dependencies
         run: npm ci --prefix server
