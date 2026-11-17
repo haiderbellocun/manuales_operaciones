@@ -1,6 +1,15 @@
 import { query } from '../pool.js';
 import { sendNotificationEmail } from '../../services/mailer.js';
 
+// Usa el rol vigente del destinatario, incluso cuando sus permisos sean personalizados.
+const VISIBLE_NOTIFICATION = `(n.doc_id IS NULL OR EXISTS (
+  SELECT 1
+  FROM documents visible_document
+  JOIN users recipient ON recipient.id = n.user_id
+  WHERE visible_document.id = n.doc_id
+    AND (visible_document.withdrawn_at IS NULL OR recipient.role_id = 1)
+))`;
+
 function mapNotification(row) {
   return {
     id: row.id,
@@ -36,7 +45,7 @@ async function deliverEmail(notificationId) {
     FROM notifications n
     JOIN users u ON u.id = n.user_id
     LEFT JOIN documents d ON d.id = n.doc_id
-    WHERE n.id = $1
+    WHERE n.id = $1 AND ${VISIBLE_NOTIFICATION}
   `, [notificationId]);
   const row = rows[0];
   if (!row) return;
@@ -66,7 +75,11 @@ export async function createNotification({
 }) {
   const { rows } = await query(`
     INSERT INTO notifications (user_id, title, message, type, doc_id, email_status)
-    VALUES ($1, $2, $3, $4, $5, $6)
+    SELECT u.id, $2, $3, $4, $5, $6
+    FROM users u
+    LEFT JOIN documents d ON d.id = $5
+    WHERE u.id = $1
+      AND ($5::int IS NULL OR (d.id IS NOT NULL AND (d.withdrawn_at IS NULL OR u.role_id = 1)))
     RETURNING *
   `, [
     Number(userId),
@@ -77,6 +90,7 @@ export async function createNotification({
     sendEmail ? 'pending' : 'skipped',
   ]);
 
+  if (!rows[0]) return null;
   if (sendEmail) {
     await deliverEmail(rows[0].id);
   }
@@ -98,7 +112,7 @@ export async function getNotification(id) {
     SELECT n.*, d.document_number, d.name AS document_name
     FROM notifications n
     LEFT JOIN documents d ON d.id = n.doc_id
-    WHERE n.id = $1
+    WHERE n.id = $1 AND ${VISIBLE_NOTIFICATION}
   `, [Number(id)]);
   return rows[0] ? mapNotification(rows[0]) : null;
 }
@@ -108,7 +122,7 @@ export async function listNotifications(userId, limit = 30) {
     SELECT n.*, d.document_number, d.name AS document_name
     FROM notifications n
     LEFT JOIN documents d ON d.id = n.doc_id
-    WHERE n.user_id = $1
+    WHERE n.user_id = $1 AND ${VISIBLE_NOTIFICATION}
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT $2
   `, [Number(userId), Math.min(100, Math.max(1, Number(limit) || 30))]);
@@ -118,17 +132,17 @@ export async function listNotifications(userId, limit = 30) {
 export async function countUnreadNotifications(userId) {
   const { rows } = await query(`
     SELECT COUNT(*)::int AS total
-    FROM notifications
-    WHERE user_id = $1 AND read_at IS NULL
+    FROM notifications n
+    WHERE n.user_id = $1 AND n.read_at IS NULL AND ${VISIBLE_NOTIFICATION}
   `, [Number(userId)]);
   return rows[0].total;
 }
 
 export async function markNotificationRead(userId, id) {
   const { rows } = await query(`
-    UPDATE notifications
-    SET read_at = COALESCE(read_at, NOW())
-    WHERE id = $1 AND user_id = $2
+    UPDATE notifications n
+    SET read_at = COALESCE(n.read_at, NOW())
+    WHERE n.id = $1 AND n.user_id = $2 AND ${VISIBLE_NOTIFICATION}
     RETURNING id
   `, [Number(id), Number(userId)]);
   return rows.length > 0;
@@ -136,8 +150,8 @@ export async function markNotificationRead(userId, id) {
 
 export async function markAllNotificationsRead(userId) {
   await query(`
-    UPDATE notifications
-    SET read_at = COALESCE(read_at, NOW())
-    WHERE user_id = $1 AND read_at IS NULL
+    UPDATE notifications n
+    SET read_at = COALESCE(n.read_at, NOW())
+    WHERE n.user_id = $1 AND n.read_at IS NULL AND ${VISIBLE_NOTIFICATION}
   `, [Number(userId)]);
 }

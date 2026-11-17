@@ -62,7 +62,9 @@ export async function listAns(auth) {
 
 export async function getAns(auth, id) {
   const docs = await listByTypes(auth, [TYPE.ans]);
-  const doc = findByModuleId(docs, id, 'ans');
+  const match = findByModuleId(docs, id, 'ans');
+  if (!match) return null;
+  const doc = await getDocument(match.id, auth);
   if (!doc) return null;
   return {
     ...moduleBase(doc),
@@ -73,7 +75,7 @@ export async function getAns(auth, id) {
     channels: [],
     restrictions: [],
     commitments: [],
-    document: await getDocument(doc.id, auth),
+    document: doc,
   };
 }
 
@@ -91,7 +93,9 @@ export async function listCargos(auth) {
 
 export async function getCargo(auth, id) {
   const docs = await listByTypes(auth, [TYPE.manualFunciones, TYPE.descriptorCargo]);
-  const doc = findByModuleId(docs, id, 'cargo');
+  const match = findByModuleId(docs, id, 'cargo');
+  if (!match) return null;
+  const doc = await getDocument(match.id, auth);
   if (!doc) return null;
   return {
     ...moduleBase(doc),
@@ -104,7 +108,7 @@ export async function getCargo(auth, id) {
     tools: [],
     kpis: [],
     relatedDocs: (doc.related || []),
-    document: await getDocument(doc.id, auth),
+    document: doc,
   };
 }
 
@@ -120,7 +124,9 @@ export async function listApps(auth) {
 
 export async function getApp(auth, id) {
   const docs = await listByTypes(auth, [TYPE.manualAplicacion]);
-  const doc = findByModuleId(docs, id, 'app');
+  const match = findByModuleId(docs, id, 'app');
+  if (!match) return null;
+  const doc = await getDocument(match.id, auth);
   if (!doc) return null;
   return {
     ...moduleBase(doc),
@@ -130,6 +136,6 @@ export async function getApp(auth, id) {
     flows: [],
     roles: [],
     faqs: [],
-    document: await getDocument(doc.id, auth),
+    document: doc,
   };
 }

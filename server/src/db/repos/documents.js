@@ -1,4 +1,5 @@
 import { pool, query } from '../pool.js';
+import { isAdministrator } from '../../config/accessRoles.js';
 import { mapDocument, mapFile, today } from '../mapper.js';
 import { logActivity } from './catalog.js';
 import { documentCodePrefix, validateAreaCoordination } from '../areaRules.js';
@@ -14,6 +15,112 @@ import {
 } from '../../config/areas.js';
 
 const OPERATION_ACADEMIC_FULL_ROLE_ID = 8;
+
+export function assertDocumentActive(doc) {
+  if (doc?.withdrawnAt || doc?.withdrawn_at) {
+    const error = new Error('Restaura el documento en la biblioteca antes de modificarlo.');
+    error.statusCode = 409;
+    throw error;
+  }
+}
+
+async function withActiveDocument(docId, operation) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT withdrawn_at FROM documents WHERE id = $1 FOR UPDATE', [Number(docId)]);
+    if (!rows[0]) {
+      const error = new Error('Documento no encontrado.');
+      error.statusCode = 404;
+      throw error;
+    }
+    assertDocumentActive(rows[0]);
+    const result = await operation(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function filterDocumentRelations(rows, auth) {
+  if (isAdministrator(auth)) return;
+  const relatedIds = [...new Set(rows.flatMap(row => row.related || []).map(Number))]
+    .filter(id => Number.isInteger(id) && id > 0);
+  if (!relatedIds.length) return;
+  const conditions = ['documents.id = ANY($1::int[])'];
+  const params = [relatedIds];
+  addDocumentScope(conditions, params, auth);
+  const result = await query(`SELECT id FROM documents WHERE ${conditions.join(' AND ')}`, params);
+  const visibleIds = new Set(result.rows.map(row => Number(row.id)));
+  for (const row of rows) row.related = (row.related || []).filter(id => visibleIds.has(Number(id)));
+}
+
+export async function setDocumentWithdrawal(id, auth, withdraw, reason = '') {
+  if (!isAdministrator(auth)) {
+    const error = new Error('Solo el administrador general puede retirar o restaurar documentos.');
+    error.statusCode = 403;
+    throw error;
+  }
+  const docId = Number(id);
+  if (!Number.isSafeInteger(docId) || docId <= 0) {
+    const error = new Error('Documento no encontrado.');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (typeof reason !== 'string' || reason.trim().length > 1000) {
+    const error = new Error('El motivo debe ser un texto de hasta 1000 caracteres.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT * FROM documents WHERE id = $1 FOR UPDATE', [docId]);
+    const document = rows[0];
+    if (!document) {
+      const error = new Error('Documento no encontrado.');
+      error.statusCode = 404;
+      throw error;
+    }
+    if (Boolean(document.withdrawn_at) !== withdraw) {
+      const action = withdraw ? 'Retiro el documento de la biblioteca' : 'Restauro el documento en la biblioteca';
+      const eventType = withdraw ? 'document_withdrawn' : 'document_restored';
+      const withdrawalReason = withdraw ? reason.trim() : document.withdrawal_reason;
+      await client.query(`
+        UPDATE documents
+        SET withdrawn_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
+            withdrawn_by = CASE WHEN $2 THEN $3::int ELSE NULL END,
+            withdrawal_reason = CASE WHEN $2 THEN $4::text ELSE NULL END,
+            updated = CURRENT_DATE
+        WHERE id = $1
+      `, [docId, withdraw, auth.id, reason.trim() || null]);
+      await client.query(`
+        INSERT INTO document_history (doc_id, version, history_date, by_person_id, note)
+        VALUES ($1, $2, CURRENT_DATE, NULL, $3)
+      `, [docId, document.version, `${action} (${auth.name || auth.email || auth.id})${withdraw && reason.trim() ? ': ' + reason.trim() : ''}`]);
+      await client.query(`
+        INSERT INTO activity_log (who_user_id, action, doc_id, when_text, event_type, details)
+        VALUES ($1, $2, $3, 'Ahora', $4, $5::jsonb)
+      `, [auth.id, action, docId, eventType, JSON.stringify({
+        reason: withdrawalReason || null,
+        state: document.state,
+        previousWithdrawnAt: document.withdrawn_at || null,
+        previousWithdrawnBy: document.withdrawn_by || null,
+      })]);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  return getDocument(docId, auth);
+}
 
 async function getHistory(docId) {
   const { rows } = await query(
@@ -178,6 +285,7 @@ export async function listDocuments(auth, filters = {}) {
     return { data: [], total, page: pageNum, limit: limitNum, pages: Math.ceil(total / limitNum) || 0 };
   }
 
+  await filterDocumentRelations(rows, auth);
   const docIds = rows.map(r => r.id);
   const { rows: histRows } = await query(
     'SELECT * FROM document_history WHERE doc_id = ANY($1::int[]) ORDER BY id',
@@ -227,6 +335,7 @@ export async function getDocument(id, auth) {
     WHERE ${conditions.join(' AND ')}
   `, params);
   if (!rows[0]) return null;
+  await filterDocumentRelations(rows, auth);
   const history = await getHistory(rows[0].id);
   const versions = await getVersions(rows[0].id);
   const activity = await getActivity(rows[0].id);
@@ -513,6 +622,7 @@ function normalizeTags(value) {
 }
 
 export async function updateDocument(doc, payload, auth) {
+  assertDocumentActive(doc);
   if (doc.state !== 'borrador') {
     const err = new Error('Solo se pueden editar documentos en estado Borrador.');
     err.statusCode = 409;
@@ -557,7 +667,7 @@ export async function updateDocument(doc, payload, auth) {
         tags = $6,
         updated = $7,
         visible_to_all = $8
-    WHERE id = $1
+    WHERE id = $1 AND withdrawn_at IS NULL AND state = 'borrador'
     RETURNING id
   `, [
     doc.id,
@@ -598,7 +708,7 @@ export async function updateDocument(doc, payload, auth) {
       next: { name, owner: ownerId, vigencia, desc, tags },
     },
   });
-  return mapDocumentById(doc.id, auth.id);
+  return getDocument(doc.id, auth);
 }
 
 export async function toggleFavorite(userId, docId) {
@@ -616,11 +726,11 @@ export async function toggleFavorite(userId, docId) {
 }
 
 export async function createUpdateRequest(docId, userId, reason, detail) {
-  const { rows } = await query(`
+  const { rows } = await withActiveDocument(docId, client => client.query(`
     INSERT INTO update_requests (doc_id, user_id, reason, detail)
     VALUES ($1, $2, $3, $4)
     RETURNING id, created_at
-  `, [Number(docId), userId, reason, detail]);
+  `, [Number(docId), userId, reason, detail]));
   await logActivity(userId, 'Solicito actualizacion del documento', Number(docId), {
     eventType: 'update_requested',
     details: { reason: reason || null, detail: detail || null },
@@ -656,7 +766,7 @@ export async function getInfographicMeta(docId) {
 }
 
 export async function upsertInfographic(doc, file, uploadedBy, storedName) {
-  await query(`
+  await withActiveDocument(doc.id, client => client.query(`
     INSERT INTO document_infographics (
       doc_id, original_name, stored_name, mime_type, file_size,
       document_version, uploaded_by
@@ -677,7 +787,7 @@ export async function upsertInfographic(doc, file, uploadedBy, storedName) {
     file.size,
     doc.version,
     uploadedBy,
-  ]);
+  ]));
   await logActivity(uploadedBy, 'Adjunto infografia al documento', Number(doc.id), {
     eventType: 'infographic_uploaded',
     details: {
@@ -712,7 +822,7 @@ export async function getVersionFileMeta(docId, versionId) {
 }
 
 export async function upsertFile(docId, file, uploadedBy, storedName) {
-  await query(`
+  await withActiveDocument(docId, client => client.query(`
     INSERT INTO document_files (doc_id, original_name, stored_name, mime_type, file_size, uploaded_by)
     VALUES ($1, $2, $3, $4, $5, $6)
     ON CONFLICT (doc_id) DO UPDATE SET
@@ -729,7 +839,7 @@ export async function upsertFile(docId, file, uploadedBy, storedName) {
     file.mimetype,
     file.size,
     uploadedBy,
-  ]);
+  ]));
   await logActivity(uploadedBy, 'Adjunto archivo al documento', Number(docId), {
     eventType: 'file_uploaded',
     details: {
@@ -785,6 +895,7 @@ export function assertCanEditInArea(auth, areaId, coordinationId = null) {
 }
 
 export async function assertCanEditDocument(auth, doc) {
+  assertDocumentActive(doc);
   if (!isGeneralCoordinationArea(doc?.area)) {
     assertCanEditInArea(auth, doc?.area, doc?.coordination);
     return;
@@ -869,6 +980,8 @@ export async function createDocumentVersion(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const { rows: currentRows } = await client.query('SELECT withdrawn_at FROM documents WHERE id = $1 FOR UPDATE', [doc.id]);
+    assertDocumentActive(currentRows[0]);
 
     const { rows: existingVersion } = await client.query(
       'SELECT 1 FROM document_versions WHERE doc_id = $1 AND version = $2',
@@ -1059,7 +1172,7 @@ export async function createDocumentVersion(
         } : null,
       },
     }).catch(() => {});
-    return mapDocumentById(doc.id, auth.id);
+    return getDocument(doc.id, auth);
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

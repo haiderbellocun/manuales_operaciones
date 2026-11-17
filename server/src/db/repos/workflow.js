@@ -11,6 +11,7 @@ import {
   isReviewerRole,
 } from '../../config/workflowRoles.js';
 import { GENERAL_COORDINATION_AREA_ID } from '../../config/areas.js';
+import { isAdministrator } from '../../config/accessRoles.js';
 
 function matchesWorkflowArea(userAreaId, documentAreaId) {
   return Number(documentAreaId) === GENERAL_COORDINATION_AREA_ID
@@ -44,10 +45,12 @@ export async function listWorkflow(authUser) {
     SELECT wi.*, au.name AS assignee_user_name, ru.name AS reviewer_user_name,
            pu.name AS approver_user_name
     FROM workflow_items wi
+    JOIN documents d ON d.id = wi.doc_id
     LEFT JOIN users au ON au.id = wi.assignee_user_id
     LEFT JOIN users ru ON ru.id = wi.reviewer_user_id
     LEFT JOIN users pu ON pu.id = wi.approver_user_id
-    WHERE (
+    WHERE ($4::boolean = TRUE OR d.withdrawn_at IS NULL)
+    AND ((
       $2::boolean = TRUE
       AND wi.completed_at IS NULL
     ) OR (
@@ -65,16 +68,17 @@ export async function listWorkflow(authUser) {
     ) OR (
       wi.completed_by = $1
       AND wi.decision = 'published'
-    )
+    ))
     ORDER BY wi.since_date DESC, wi.id DESC
-  `, [authUserId, canAdmin, canActAsApprover]);
+  `, [authUserId, canAdmin, canActAsApprover, isAdministrator(authUser)]);
 
   const items = await Promise.all(rows.map(async (w) => {
     const doc = await getDocument(w.doc_id, authUser);
+    if (!doc) return null;
     const isAssigned = Number(w.assignee_user_id) === authUserId;
     const wasReviewedByMe = Number(w.reviewed_by) === authUserId;
     const wasPublishedByMe = Number(w.completed_by) === authUserId;
-    const isOpen = !w.completed_at;
+    const isOpen = !w.completed_at && !doc.withdrawnAt;
     const isReviewerAssignment = isAssigned
       && Number(w.reviewer_user_id) === authUserId
       && matchesWorkflowArea(authUser.area ?? authUser.area_id, doc?.area);
@@ -118,11 +122,11 @@ export async function listWorkflow(authUser) {
         (w.stage === 'revision' && isReviewerAssignment && canActAsReviewer)
         || (w.stage === 'aprobacion' && isApproverAssignment && canApproveAndPublish)
       ),
-      readOnly: !isAssigned || wasReviewedByMe || wasPublishedByMe,
+      readOnly: Boolean(doc.withdrawnAt) || !isAssigned || wasReviewedByMe || wasPublishedByMe,
       doc,
     };
   }));
-  return items;
+  return items.filter(Boolean);
 }
 
 function assertCanAct(workflow, authUser, action) {
@@ -180,14 +184,23 @@ function assertCanAct(workflow, authUser, action) {
 }
 
 async function getWorkflowForUpdate(client, workflowId) {
+  // Acquire the document lock first, as version creation and withdrawal do.
+  const { rows: documents } = await client.query(`
+    SELECT d.id
+    FROM documents d JOIN workflow_items wi ON wi.doc_id = d.id
+    WHERE wi.id = $1
+    FOR UPDATE OF d
+  `, [Number(workflowId)]);
+  if (!documents[0]) return null;
+
   const { rows } = await client.query(`
-    SELECT wi.*, d.name AS document_name, d.document_number, d.owner_id, d.area_id, d.version,
+    SELECT wi.*, d.name AS document_name, d.document_number, d.owner_id, d.area_id, d.version, d.withdrawn_at,
            df.uploaded_by AS creator_user_id
     FROM workflow_items wi
     JOIN documents d ON d.id = wi.doc_id
     LEFT JOIN document_files df ON df.doc_id = d.id
-    WHERE wi.id = $1 AND wi.completed_at IS NULL
-    FOR UPDATE OF wi, d
+    WHERE wi.id = $1
+    FOR UPDATE OF wi
   `, [Number(workflowId)]);
   return rows[0] || null;
 }
@@ -201,7 +214,15 @@ export async function transitionWorkflow(workflowId, action, authUser, comments 
   try {
     await client.query('BEGIN');
     const workflow = await getWorkflowForUpdate(client, workflowId);
-    if (!workflow) {
+    if (workflow?.withdrawn_at) {
+      const administrator = isAdministrator(authUser);
+      const err = new Error(administrator
+        ? 'Restaura el documento antes de continuar su flujo.'
+        : 'Elemento de flujo no encontrado o ya finalizado.');
+      err.statusCode = administrator ? 409 : 404;
+      throw err;
+    }
+    if (!workflow || workflow.completed_at) {
       const err = new Error('Elemento de flujo no encontrado o ya finalizado.');
       err.statusCode = 404;
       throw err;

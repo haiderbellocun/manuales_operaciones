@@ -245,6 +245,11 @@ export function StateBadge({ state }) {
   return <span className={'badge badge-' + s.cls}><span className="b-dot"></span>{s.label}</span>;
 }
 
+export function WithdrawalBadge({ doc }) {
+  if (!doc?.withdrawnAt) return null;
+  return <span className="badge badge-withdrawn"><Icon name="lock" size={12} />Retirado</span>;
+}
+
 export function AreaTag({ areaId, coordinationId, dot = true }) {
   const { areaById, coordinationById } = useCatalogs();
   const a = areaById(areaId);
@@ -364,6 +369,7 @@ export function DocCard({ doc, onOpen, onFav, onPreviewStart, onPreviewEnd }) {
         </div>
         <div className="doc-card-meta">
           <span className="tag tag-type">{type?.name || 'Tipo no disponible'}</span>
+          <WithdrawalBadge doc={doc} />
         </div>
         <div className="doc-card-foot">
           <span className="row gap-6" style={{ fontSize: 12.5 }}>

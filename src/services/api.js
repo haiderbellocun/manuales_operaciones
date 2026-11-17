@@ -61,12 +61,24 @@ export const api = {
     return request('/auth/logout', { method: 'POST' });
   },
 
-  async getDocuments(params = {}) {
+  async getDocuments(params = {}, { allPages = false } = {}) {
     const qs = new URLSearchParams(
       Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== '')),
-    ).toString();
-    const result = await request(`/documents${qs ? '?' + qs : ''}`);
-    return result.data ?? result;
+    );
+    if (allPages) {
+      qs.set('page', '1');
+      qs.set('limit', '100');
+    }
+    const first = await request(`/documents${qs.size ? '?' + qs : ''}`);
+    if (!allPages) return first.data ?? first;
+
+    const documents = new Map(first.data.map(doc => [doc.id, doc]));
+    for (let page = 2; page <= first.pages; page += 1) {
+      qs.set('page', String(page));
+      const result = await request(`/documents?${qs}`);
+      for (const doc of result.data) documents.set(doc.id, doc);
+    }
+    return [...documents.values()];
   },
 
   async getDocument(id) {
@@ -99,6 +111,20 @@ export const api = {
 
   async updateDocument(id, payload) {
     return request(`/documents/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  async withdrawDocument(id, reason = '') {
+    return request('/documents/' + id + '/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  async restoreDocument(id) {
+    return request('/documents/' + id + '/restore', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
   },
 
   async uploadDocumentFile(docId, file) {

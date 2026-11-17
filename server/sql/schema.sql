@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS documents (
   created         DATE,
   updated         DATE,
   published_at    TIMESTAMPTZ,
+  withdrawn_at    TIMESTAMPTZ,
+  withdrawn_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  withdrawal_reason TEXT,
   visible_to_all  BOOLEAN NOT NULL DEFAULT false
 );
 

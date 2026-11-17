@@ -177,6 +177,9 @@ export async function migrate() {
   await addColumn('documents', 'last_viewed_at', 'TIMESTAMPTZ');
   await addColumn('documents', 'last_downloaded_at', 'TIMESTAMPTZ');
   await addColumn('documents', 'published_at', 'TIMESTAMPTZ');
+  await addColumn('documents', 'withdrawn_at', 'TIMESTAMPTZ');
+  await addColumn('documents', 'withdrawn_by', 'INTEGER REFERENCES users(id) ON DELETE SET NULL');
+  await addColumn('documents', 'withdrawal_reason', 'TEXT');
   await addColumn('documents', 'visible_to_all', 'BOOLEAN NOT NULL DEFAULT false');
 
   await query(`

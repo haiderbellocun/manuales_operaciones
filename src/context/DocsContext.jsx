@@ -6,7 +6,7 @@ import { useAuth } from './AuthContext';
 const DocsContext = createContext(null);
 
 export function DocsProvider({ children }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -20,16 +20,29 @@ export function DocsProvider({ children }) {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getDocuments();
+      const data = await api.getDocuments({}, { allPages: Number(user?.role) === 1 });
       setDocs(data);
     } catch (e) {
       setError(e.message);
     } finally {
       setLoading(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id, user?.role]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    const refreshVisibleDocuments = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refreshVisibleDocuments);
+    document.addEventListener('visibilitychange', refreshVisibleDocuments);
+    return () => {
+      window.removeEventListener('focus', refreshVisibleDocuments);
+      document.removeEventListener('visibilitychange', refreshVisibleDocuments);
+    };
+  }, [isAuthenticated, refresh]);
 
   const toggleFav = useCallback(async (id) => {
     const numericId = Number(id);
@@ -53,8 +66,22 @@ export function DocsProvider({ children }) {
     return doc;
   }, [refresh]);
 
+  const withdrawDocument = useCallback(async (id, reason) => {
+    const updated = await api.withdrawDocument(id, reason);
+    setDocs(current => current.map(doc => Number(doc.id) === Number(id) ? updated : doc));
+    await refresh();
+    return updated;
+  }, [refresh]);
+
+  const restoreDocument = useCallback(async (id) => {
+    const updated = await api.restoreDocument(id);
+    setDocs(current => current.map(doc => Number(doc.id) === Number(id) ? updated : doc));
+    await refresh();
+    return updated;
+  }, [refresh]);
+
   return (
-    <DocsContext.Provider value={{ docs, loading, error, refresh, toggleFav, addDocument, setDocs }}>
+    <DocsContext.Provider value={{ docs, loading, error, refresh, toggleFav, addDocument, setDocs, withdrawDocument, restoreDocument }}>
       {children}
     </DocsContext.Provider>
   );

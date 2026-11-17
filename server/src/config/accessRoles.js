@@ -1,3 +1,9 @@
+export const ADMIN_ROLE_ID = 1;
+
+export function isAdministrator(auth) {
+  return Number(auth?.role ?? auth?.role_id) === ADMIN_ROLE_ID;
+}
+
 export const AUDITOR_ROLE_ID = 7;
 export const GLOBAL_ANALYTICS_ROLE_ID = 9;
 

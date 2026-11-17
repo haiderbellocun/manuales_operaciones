@@ -107,6 +107,22 @@ export async function recordDocumentInteraction({
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Serializa las interacciones con el retiro para no registrar accesos no autorizados.
+    const { rows: accessibleRows } = await client.query(`
+      SELECT d.id
+      FROM documents d
+      WHERE d.id = $1
+        AND (d.withdrawn_at IS NULL OR EXISTS (
+          SELECT 1 FROM users u WHERE u.id = $2 AND u.role_id = 1
+        ))
+      FOR UPDATE OF d
+    `, [documentId, normalizedId(userId)]);
+    if (!accessibleRows[0]) {
+      const err = new Error('Documento no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+
     const { rows: interactionRows } = await client.query(`
       INSERT INTO document_interactions (
         doc_id, user_id, interaction_type, document_version, source, metadata

@@ -5325,3 +5325,34 @@ textarea.input { resize: vertical; min-height: 80px; }
   }
 }
 
+
+/* Retiro de documentos de la biblioteca */
+.badge-withdrawn {
+  background: var(--st-archivado-bg);
+  color: var(--st-archivado-fg);
+  gap: 5px;
+}
+.library-withdrawal-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.library-withdrawal-controls .seg { flex-wrap: wrap; }
+.withdrawal-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--st-archivado-bg);
+  color: var(--st-archivado-fg);
+  font-size: 13px;
+}
+.withdrawal-notice > svg { flex-shrink: 0; margin-top: 2px; }
+.withdrawal-notice p { margin: 6px 0 0; line-height: 1.5; }
+.withdrawal-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.withdrawal-dialog-copy { margin: 0 0 20px; line-height: 1.6; }

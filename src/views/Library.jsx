@@ -2,9 +2,10 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import { api } from '../services/api';
 import { storage } from '../utils/storage';
 import { useAuth } from '../context/AuthContext';
+import { useDocs } from '../context/DocsContext';
 import { useCatalogs } from '../context/CatalogContext';
 import { STATES, fmtDate, fmtDateTime } from '../utils/display';
-import { Icon, StateBadge, AreaTag, DocCard, Avatar, FilterToggleButton, SelectField } from '../components';
+import { Icon, StateBadge, WithdrawalBadge, AreaTag, DocCard, Avatar, FilterToggleButton, SelectField } from '../components';
 import {
   DocumentPreview,
   FileDropzone,
@@ -174,6 +175,7 @@ function HybridRow({ doc, nav, toggleFav, onPreviewStart, onPreviewEnd }) {
         <div className="row gap-12 hybrid-actions">
           <AreaTag areaId={doc.area} coordinationId={doc.coordination} />
           <StateBadge state={doc.state} />
+          <WithdrawalBadge doc={doc} />
           <button className={'doc-fav' + (doc.fav ? ' on' : '')} onClick={(e) => { e.stopPropagation(); toggleFav(doc.id); }} aria-label="Favorito"><Icon name="star" size={18} /></button>
         </div>
       </div>
@@ -182,7 +184,8 @@ function HybridRow({ doc, nav, toggleFav, onPreviewStart, onPreviewEnd }) {
 }
 
 export function Library({ nav, docs, toggleFav, initParams, showToast }) {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const isGeneralAdmin = Number(user?.role) === 1;
   const { areaById, coordinationById, typeById, personById } = useCatalogs();
   const canCreate = hasPermission('crear');
   const savedPrefs = storage.getLibraryPrefs();
@@ -198,6 +201,12 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
   });
   const [view, setView] = useState(savedPrefs.view || 'cards');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [withdrawalView, setWithdrawalView] = useState('active');
+  const scopedDocs = useMemo(() => docs.filter(doc => {
+    if (!isGeneralAdmin || withdrawalView === 'active') return !doc.withdrawnAt;
+    if (withdrawalView === 'withdrawn') return Boolean(doc.withdrawnAt);
+    return true;
+  }), [docs, isGeneralAdmin, withdrawalView]);
   const [hoverPreview, setHoverPreview] = useState(null);
   const saveTimer = useRef(null);
   const previewTimer = useRef(null);
@@ -274,7 +283,7 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
   }, [view, filt.sort, filt.areas, filt.coordinations, filt.types, filt.states, filt.fav]);
 
   const filtered = useMemo(() => {
-    let r = docs.filter(d => {
+    let r = scopedDocs.filter(d => {
       if (filt.areas.length && !filt.areas.includes(d.area)) return false;
       if (
         filt.coordinations.length
@@ -301,7 +310,7 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
           : s === 'views' ? b.views - a.views
             : a.documentNumber.localeCompare(b.documentNumber));
     return r;
-  }, [docs, filt]);
+  }, [scopedDocs, filt]);
 
   const areaName = initParams?.area ? areaById(initParams.area)?.name : null;
   const coordinationName = initParams?.coordination ? coordinationById(initParams.coordination)?.name : null;
@@ -318,15 +327,38 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
         <div className="row between wrap gap-12">
           <div>
             <h1 className="page-title">Biblioteca documental</h1>
-            <p className="page-sub">{filtered.length} de {docs.length} documentos · repositorio operativo centralizado</p>
+            <p className="page-sub">{filtered.length} de {scopedDocs.length} documentos · repositorio operativo centralizado</p>
           </div>
           {canCreate && <button className="btn btn-primary" onClick={() => nav('upload')}><Icon name="upload" size={16} />Cargar documento</button>}
         </div>
       </div>
 
+      {isGeneralAdmin && (
+        <div className="library-withdrawal-controls">
+          <div className="seg" role="group" aria-label="Visibilidad en la biblioteca">
+            {[
+              { value: 'active', label: 'Activos', count: docs.filter(d => !d.withdrawnAt).length },
+              { value: 'withdrawn', label: 'Retirados', count: docs.filter(d => d.withdrawnAt).length },
+              { value: 'all', label: 'Todos', count: docs.length },
+            ].map(option => (
+              <button
+                key={option.value}
+                type="button"
+                className={withdrawalView === option.value ? 'active' : ''}
+                aria-pressed={withdrawalView === option.value}
+                onClick={() => { hideDocumentPreview(); setWithdrawalView(option.value); }}
+              >
+                {option.label} ({option.count})
+              </button>
+            ))}
+          </div>
+          <span className="text-xs muted">Los retirados solo son visibles para Administración General.</span>
+        </div>
+      )}
+
       <div className="library-layout">
         {filtersOpen && <div className="filter-backdrop" onClick={() => setFiltersOpen(false)}></div>}
-        <FilterRail docs={docs} filt={filt} setFilt={setFilt} className={filtersOpen ? 'open' : ''} />
+        <FilterRail docs={scopedDocs} filt={filt} setFilt={setFilt} className={filtersOpen ? 'open' : ''} />
 
         <div className="grow library-main">
           <div className="toolbar">
@@ -403,7 +435,7 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
                       <td className="mono text-xs">v{d.version}</td>
                       <td className="text-sm">{personById(d.owner)?.name || 'No disponible'}</td>
                       <td className="text-sm muted">{fmtDate(d.updated)}</td>
-                      <td><StateBadge state={d.state} /></td>
+                      <td><div className="row gap-6 wrap"><StateBadge state={d.state} /><WithdrawalBadge doc={d} /></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -428,6 +460,82 @@ export function Library({ nav, docs, toggleFav, initParams, showToast }) {
       {hoverPreview && (
         <DocumentHoverPreview doc={hoverPreview.doc} anchorRect={hoverPreview.anchorRect} />
       )}
+    </div>
+  );
+}
+
+function WithdrawalModal({ doc, action, saving, onClose, onConfirm }) {
+  const [reason, setReason] = useState('');
+  const dialogRef = useRef(null);
+  const isRestoring = action === 'restore';
+
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    dialogRef.current?.querySelector('[data-initial-focus]')?.focus();
+    return () => previousFocus?.focus();
+  }, []);
+
+  const handleKeyDown = (event) => {
+    if (event.key === 'Escape' && !saving) {
+      event.preventDefault();
+      onClose();
+    }
+    if (event.key !== 'Tab') return;
+    const controls = [...dialogRef.current.querySelectorAll('button:not(:disabled), textarea:not(:disabled)')];
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (!first) { event.preventDefault(); return; }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={() => !saving && onClose()}>
+      <form
+        className="modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="withdrawal-dialog-title"
+        aria-describedby="withdrawal-dialog-description"
+        aria-busy={saving}
+        onClick={event => event.stopPropagation()}
+        onKeyDown={handleKeyDown}
+        onSubmit={event => { event.preventDefault(); if (!saving) onConfirm(reason.trim()); }}
+      >
+        <div className="modal-head">
+          <div>
+            <h3 id="withdrawal-dialog-title">{isRestoring ? 'Restaurar en biblioteca' : 'Retirar de biblioteca'}</h3>
+            <p className="muted text-sm">{doc.documentNumber} · {doc.name}</p>
+          </div>
+          <button className="tbar-icon-btn" type="button" onClick={onClose} disabled={saving} aria-label="Cerrar confirmación"><Icon name="x" size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <p id="withdrawal-dialog-description" className="withdrawal-dialog-copy">
+            {isRestoring
+              ? 'El documento volverá a estar disponible según su estado documental y permisos de acceso originales.'
+              : 'El documento dejará de estar disponible para todos los usuarios, excepto Administración General. Se conservarán sus archivos, versiones e historial y podrás restaurarlo después.'}
+          </p>
+          {!isRestoring && (
+            <div className="form-row">
+              <label htmlFor="withdrawal-reason">Motivo del retiro <span className="hint">(opcional)</span></label>
+              <textarea id="withdrawal-reason" className="input" value={reason} onChange={event => setReason(event.target.value)} maxLength={1000} rows={3} disabled={saving} />
+              <span className="hint">{reason.length}/1000 caracteres</span>
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-ghost" type="button" onClick={onClose} disabled={saving} data-initial-focus>Cancelar</button>
+          <button className={'btn ' + (isRestoring ? 'btn-primary' : 'btn-danger')} type="submit" disabled={saving}>
+            {saving ? 'Guardando...' : isRestoring ? 'Restaurar documento' : 'Confirmar retiro'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -461,12 +569,14 @@ function canEditDocumentScope(user, doc, canAdmin) {
 
 export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToast, onVersionCreated }) {
   const { user, hasPermission } = useAuth();
+  const { withdrawDocument, restoreDocument } = useDocs();
+  const isGeneralAdmin = Number(user?.role) === 1;
   const { people, areaById, coordinationById, typeById, personById } = useCatalogs();
   const numericDocId = Number(docId);
   const localDoc = docs.find(d => Number(d.id) === numericDocId);
   const [remoteDoc, setRemoteDoc] = useState(null);
-  const [loadingDoc, setLoadingDoc] = useState(() => !localDoc && Number.isFinite(numericDocId));
-  const doc = remoteDoc || localDoc;
+  const [loadingDoc, setLoadingDoc] = useState(() => Number.isFinite(numericDocId));
+  const doc = Number(remoteDoc?.id) === numericDocId && (isGeneralAdmin || !remoteDoc?.withdrawnAt) ? remoteDoc : null;
   const [tab, setTab] = useState('info');
   const [versionModal, setVersionModal] = useState(false);
   const [versionForm, setVersionForm] = useState({ version: '', note: '', vigencia: '', desc: '' });
@@ -477,13 +587,43 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
   const [editForm, setEditForm] = useState({ name: '', owner: '', vigencia: '', desc: '', tags: '', visibleToAll: false });
   const [savingEdit, setSavingEdit] = useState(false);
   const [savingInfographic, setSavingInfographic] = useState(false);
+  const [withdrawalAction, setWithdrawalAction] = useState(null);
+  const [savingWithdrawal, setSavingWithdrawal] = useState(false);
   const viewed = useRef(false);
   const canDownload = hasPermission('descargar');
   const canEditScope = canEditDocumentScope(user, doc, hasPermission('administrar'));
-  const canCreateVersion = hasPermission('editar')
+  const canCreateVersion = !doc?.withdrawnAt && hasPermission('editar')
     && canEditScope
     && ['publicado', 'vencido', 'archivado'].includes(doc?.state);
-  const canEditDocument = hasPermission('editar') && canEditScope && doc?.state === 'borrador';
+  const canEditDocument = !doc?.withdrawnAt && hasPermission('editar') && canEditScope && doc?.state === 'borrador';
+
+  const submitWithdrawal = async (reason) => {
+    if (!isGeneralAdmin || savingWithdrawal) return;
+    const restoring = withdrawalAction === 'restore';
+    setSavingWithdrawal(true);
+    try {
+      const updated = restoring
+        ? await restoreDocument(doc.id)
+        : await withdrawDocument(doc.id, reason);
+      setRemoteDoc(updated);
+      setWithdrawalAction(null);
+      showToast?.({
+        title: restoring ? 'Documento restaurado' : 'Documento retirado de biblioteca',
+        message: restoring
+          ? 'El documento vuelve a estar disponible según su estado y permisos originales.'
+          : 'Solo Administración General puede consultarlo. Sus archivos e historial se conservan.',
+        type: 'success',
+      });
+    } catch (error) {
+      showToast?.({
+        title: restoring ? 'No se pudo restaurar el documento' : 'No se pudo retirar el documento',
+        message: getUserErrorMessage(error, 'No se pudo cambiar la disponibilidad del documento.'),
+        type: getErrorToastType(error),
+      });
+    } finally {
+      setSavingWithdrawal(false);
+    }
+  };
 
   const handleToggleFavorite = async () => {
     try {
@@ -702,10 +842,11 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
     setRemoteDoc(null);
     viewed.current = false;
     setTab('info');
+    setWithdrawalAction(null);
   }, [numericDocId]);
 
   useEffect(() => {
-    if (doc && !viewed.current) {
+    if (doc && !loadingDoc && !viewed.current) {
       viewed.current = true;
       api.incrementViews(doc.id)
         .then(metrics => {
@@ -719,20 +860,18 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
         })
         .catch(() => {});
     }
-  }, [doc?.id]);
+  }, [doc?.id, loadingDoc]);
 
   useEffect(() => {
-    if (localDoc) {
-      setLoadingDoc(false);
-      return;
-    }
-    if (!Number.isFinite(numericDocId)) return;
+    if (!Number.isFinite(numericDocId)) return undefined;
+    let cancelled = false;
     setLoadingDoc(true);
     api.getDocument(numericDocId)
-      .then(setRemoteDoc)
-      .catch(() => setRemoteDoc(null))
-      .finally(() => setLoadingDoc(false));
-  }, [localDoc, numericDocId]);
+      .then(updated => { if (!cancelled) setRemoteDoc(updated); })
+      .catch(() => { if (!cancelled) setRemoteDoc(null); })
+      .finally(() => { if (!cancelled) setLoadingDoc(false); });
+    return () => { cancelled = true; };
+  }, [localDoc, numericDocId, user?.id, user?.role]);
 
   if (loadingDoc) {
     return (
@@ -792,6 +931,7 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
                   <span className="tag tag-type">{type?.name || 'Tipo no disponible'}</span>
                   <AreaTag areaId={doc.area} coordinationId={doc.coordination} />
                   <StateBadge state={doc.state} />
+                  <WithdrawalBadge doc={doc} />
                 </div>
                 <h1 className="doc-header-title">{doc.name}</h1>
                 <div className="row gap-12 mono text-sm muted doc-header-meta">
@@ -805,14 +945,36 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
             </div>
             <div className="row gap-8 doc-header-actions">
               <button className="btn btn-ghost" onClick={handleToggleFavorite} style={doc.fav ? { color: '#c98a13', borderColor: '#ecd9a8' } : null}><Icon name="star" size={16} />{doc.fav ? 'Favorito' : 'Marcar'}</button>
-              <button className="btn btn-ghost" onClick={() => requestUpdate(doc)}><Icon name="refresh" size={16} />Solicitar actualización</button>
+              {!doc.withdrawnAt && <button className="btn btn-ghost" onClick={() => requestUpdate(doc)}><Icon name="refresh" size={16} />Solicitar actualización</button>}
               {canEditDocument && <button className="btn btn-ghost" onClick={openEditModal}><Icon name="edit" size={16} />Editar datos</button>}
               {canCreateVersion && <button className="btn btn-ghost" onClick={openVersionModal}><Icon name="history" size={16} />Nueva versión</button>}
               {canDownload && <button className="btn btn-primary" onClick={handleDownload}><Icon name="download" size={16} />Descargar</button>}
+              {isGeneralAdmin && (
+                <button
+                  className={'btn ' + (doc.withdrawnAt ? 'btn-ghost' : 'btn-danger')}
+                  type="button"
+                  disabled={savingWithdrawal}
+                  onClick={() => setWithdrawalAction(doc.withdrawnAt ? 'restore' : 'withdraw')}
+                >
+                  <Icon name={doc.withdrawnAt ? 'refresh' : 'archive'} size={16} />
+                  {doc.withdrawnAt ? 'Restaurar en biblioteca' : 'Retirar de biblioteca'}
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      {doc.withdrawnAt && (
+        <div className="withdrawal-notice" role="status">
+          <Icon name="lock" size={20} />
+          <div>
+            <strong>Retirado de biblioteca · solo Administración General</strong>
+            <p>Retirado el {fmtDateTime(doc.withdrawnAt)}. Sus archivos e historial se conservan. Restaura el documento para volver a editarlo o enviarlo a revisión.</p>
+            {doc.withdrawalReason && <p className="withdrawal-reason"><strong>Motivo:</strong> {doc.withdrawalReason}</p>}
+          </div>
+        </div>
+      )}
 
       <div className="detail-grid">
         <div>
@@ -895,7 +1057,7 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
               <div className="spec-row"><span className="k">Número documental</span><span className="v mono">{doc.documentNumber}</span></div>
               <div className="spec-row"><span className="k">Tipo documental</span><span className="v">{type?.name || 'Tipo no disponible'}</span></div>
               <div className="spec-row"><span className="k">Área responsable</span><span className="v">{area?.name || 'No disponible'}{coordination ? ` · ${coordination.name}` : Number(doc.area) === OPERATION_ACADEMIC_AREA_ID ? ' · General' : ''}</span></div>
-              <div className="spec-row"><span className="k">Visibilidad</span><span className="v">{Number(doc.area) === GENERAL_COORDINATION_AREA_ID ? 'Institucional al publicar' : doc.visibleToAll ? 'Todos los roles' : 'Solo el área'}</span></div>
+              <div className="spec-row"><span className="k">Visibilidad</span><span className="v">{doc.withdrawnAt ? 'Solo Administración General (retirado)' : Number(doc.area) === GENERAL_COORDINATION_AREA_ID ? 'Institucional al publicar' : doc.visibleToAll ? 'Todos los roles' : 'Solo el área'}</span></div>
               <div className="spec-row"><span className="k">Versión vigente</span><span className="v">v{doc.version}</span></div>
               <div className="spec-row"><span className="k">Estado</span><span className="v"><StateBadge state={doc.state} /></span></div>
               <div className="spec-row"><span className="k">Creación</span><span className="v">{fmtDate(doc.created)}</span></div>
@@ -966,6 +1128,15 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
         </div>
       </div>
 
+      {withdrawalAction && isGeneralAdmin && (
+        <WithdrawalModal
+          doc={doc}
+          action={withdrawalAction}
+          saving={savingWithdrawal}
+          onClose={() => setWithdrawalAction(null)}
+          onConfirm={submitWithdrawal}
+        />
+      )}
       {versionModal && (
         <div className="modal-backdrop" onClick={() => !savingVersion && setVersionModal(false)}>
           <div className="modal" onClick={e => e.stopPropagation()}>

@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
+import { ADMIN_ROLE_ID } from '../config/accessRoles.js';
 import { fileStorage } from '../store/files.js';
-import { authRequired, requirePermission } from '../middleware/auth.js';
+import { authRequired, requirePermission, requireRole } from '../middleware/auth.js';
 import { getArea, getType } from '../db/repos/catalog.js';
 import { validateAreaCoordination } from '../db/areaRules.js';
 import { logActivity } from '../db/repos/catalog.js';
@@ -15,6 +16,7 @@ import {
 } from '../db/repos/users.js';
 import {
   listDocuments, getDocument, createDocumentWithFile, toggleFavorite,
+  setDocumentWithdrawal, assertDocumentActive,
   createUpdateRequest, getFileMeta, upsertFile,
   getInfographicMeta, upsertInfographic,
   getVersionFileMeta, updateDocument,
@@ -27,6 +29,10 @@ import {
 
 const router = Router();
 router.use(authRequired);
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+});
 const OPERATION_ACADEMIC_FULL_ROLE_ID = 8;
 
 async function notifySafely(recipients, payload) {
@@ -228,7 +234,7 @@ router.get('/:id/infographic', requirePermission('consultar'), async (req, res, 
     res.setHeader('Content-Type', meta.mimeType);
     res.setHeader('Content-Length', String(meta.size));
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(meta.originalName)}"`);
-    res.setHeader('Cache-Control', 'private, max-age=300, no-transform');
+    res.setHeader('Cache-Control', 'private, no-store');
     return fileStorage.stream(meta.storedName).pipe(res);
   } catch (err) {
     return next(err);
@@ -280,6 +286,22 @@ router.get('/:id', requirePermission('consultar'), async (req, res, next) => {
     res.json(doc);
   } catch (err) {
     next(err);
+  }
+});
+
+router.post('/:id/withdraw', requireRole(ADMIN_ROLE_ID), async (req, res, next) => {
+  try {
+    res.json(await setDocumentWithdrawal(req.params.id, req.auth, true, req.body?.reason ?? ''));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/:id/restore', requireRole(ADMIN_ROLE_ID), async (req, res, next) => {
+  try {
+    res.json(await setDocumentWithdrawal(req.params.id, req.auth, false));
+  } catch (error) {
+    next(error);
   }
 });
 
@@ -558,6 +580,7 @@ router.post('/:id/update-request', requirePermission('consultar'), async (req, r
   try {
     const doc = await getDocument(req.params.id, req.auth);
     if (!doc) return res.status(404).json({ message: 'Documento no encontrado.' });
+    assertDocumentActive(doc);
     const entry = await createUpdateRequest(
       doc.id,
       req.user.sub,
@@ -586,6 +609,7 @@ router.post('/:id/file', requirePermission('crear'), (req, res) => {
       const routeDocId = Number(req.params.id);
       const doc = await getDocument(routeDocId, req.auth);
       if (!doc) return res.status(404).json({ message: 'Documento no encontrado.' });
+      assertDocumentActive(doc);
       assertCanCreateInArea(req.auth, doc.area, doc.coordination);
       if (doc.state !== 'borrador') {
         return res.status(409).json({
