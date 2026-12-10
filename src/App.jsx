@@ -111,7 +111,7 @@ function buildLibraryLinks(areas = [], coordinations = []) {
     const visual = AREA_VISUALS[Number(area.id)] || {};
     const areaColor = visual.color || area.color;
     links.push({
-      label: area.name,
+      label: area.active === false ? `${area.name} (inactiva)` : area.name,
       desc: area.abbreviation,
       icon: 'building',
       image: visual.mascot,

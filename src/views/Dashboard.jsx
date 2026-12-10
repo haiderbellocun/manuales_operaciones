@@ -42,8 +42,6 @@ const AREA_REFERENCE = [
   { id: 4, name: 'Coordinación B2B', abbreviation: 'B2B', color: '#c5102e' },
   { id: 5, name: 'Coordinación de Servicio', abbreviation: 'CSE', color: '#c51a78' },
   { id: 6, name: 'Coordinación Pruebas Saber', abbreviation: 'CPS', color: '#70b52b' },
-  { id: 7, name: 'Coordinación de Proyección Social', abbreviation: 'CPSO', color: '#08743e' },
-  { id: 8, name: 'Coordinación de Desarrollo Profesional', abbreviation: 'CDP', color: '#9f559b' },
   { id: 9, name: 'Coordinación General', abbreviation: 'CG', color: '#f5a000' },
 ];
 
@@ -694,10 +692,9 @@ export function Dashboard({ nav, userName = 'Usuario' }) {
   const areaMapGridRef = useRef(null);
 
   const areaCatalog = useMemo(
-    () => mergeCatalog(AREA_REFERENCE, areas).map((area) => ({
-      ...area,
-      ...(AREA_VISUALS[Number(area.id)] || {}),
-    })),
+    () => mergeCatalog(AREA_REFERENCE, areas)
+      .filter(area => area.active !== false)
+      .map(area => ({ ...area, ...(AREA_VISUALS[Number(area.id)] || {}) })),
     [areas],
   );
   const generalCoordinationArea = areaCatalog.find(

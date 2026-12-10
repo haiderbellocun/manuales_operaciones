@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS areas (
   abbreviation          VARCHAR(10)  NOT NULL UNIQUE,
   color                 VARCHAR(50),
   lead_name             VARCHAR(200),
-  requires_coordination BOOLEAN NOT NULL DEFAULT false
+  requires_coordination BOOLEAN NOT NULL DEFAULT false,
+  active                BOOLEAN NOT NULL DEFAULT true
 );
 
 CREATE TABLE IF NOT EXISTS coordinations (

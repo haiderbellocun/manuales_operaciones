@@ -2,7 +2,7 @@ import { pool, query } from '../pool.js';
 import { isAdministrator } from '../../config/accessRoles.js';
 import { mapDocument, mapFile, today } from '../mapper.js';
 import { logActivity } from './catalog.js';
-import { documentCodePrefix, validateAreaCoordination } from '../areaRules.js';
+import { areaNotInactiveSql, documentCodePrefix, validateAreaCoordination } from '../areaRules.js';
 import {
   APPROVER_ROLE_IDS,
   REVIEWER_ROLE_IDS,
@@ -16,7 +16,16 @@ import {
 
 const OPERATION_ACADEMIC_FULL_ROLE_ID = 8;
 
+function assertDocumentAreaActive(doc) {
+  if (doc?.areaInactive || doc?.area_inactive) {
+    const error = new Error('El documento pertenece a un area inactiva y solo se puede consultar.');
+    error.statusCode = 409;
+    throw error;
+  }
+}
+
 export function assertDocumentActive(doc) {
+  assertDocumentAreaActive(doc);
   if (doc?.withdrawnAt || doc?.withdrawn_at) {
     const error = new Error('Restaura el documento en la biblioteca antes de modificarlo.');
     error.statusCode = 409;
@@ -28,7 +37,7 @@ async function withActiveDocument(docId, operation) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { rows } = await client.query('SELECT withdrawn_at FROM documents WHERE id = $1 FOR UPDATE', [Number(docId)]);
+    const { rows } = await client.query(`SELECT withdrawn_at, NOT ${areaNotInactiveSql('documents.area_id')} AS area_inactive FROM documents WHERE id = $1 FOR UPDATE`, [Number(docId)]);
     if (!rows[0]) {
       const error = new Error('Documento no encontrado.');
       error.statusCode = 404;
@@ -79,13 +88,14 @@ export async function setDocumentWithdrawal(id, auth, withdraw, reason = '') {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { rows } = await client.query('SELECT * FROM documents WHERE id = $1 FOR UPDATE', [docId]);
+    const { rows } = await client.query(`SELECT *, NOT ${areaNotInactiveSql('documents.area_id')} AS area_inactive FROM documents WHERE id = $1 FOR UPDATE`, [docId]);
     const document = rows[0];
     if (!document) {
       const error = new Error('Documento no encontrado.');
       error.statusCode = 404;
       throw error;
     }
+    assertDocumentAreaActive(document);
     if (Boolean(document.withdrawn_at) !== withdraw) {
       const action = withdraw ? 'Retiro el documento de la biblioteca' : 'Restauro el documento en la biblioteca';
       const eventType = withdraw ? 'document_withdrawn' : 'document_restored';
@@ -267,7 +277,7 @@ export async function listDocuments(auth, filters = {}) {
   const offset = (pageNum - 1) * limitNum;
   const dataParams = [...params, limitNum, offset];
   const { rows } = await query(
-    `SELECT documents.*,
+    `SELECT documents.*, NOT ${areaNotInactiveSql('documents.area_id')} AS area_inactive,
             COALESCE(
               (SELECT al.who_user_id
                FROM activity_log al
@@ -322,7 +332,7 @@ export async function getDocument(id, auth) {
   const params = [Number(id)];
   addDocumentScope(conditions, params, auth);
   const { rows } = await query(`
-    SELECT documents.*,
+    SELECT documents.*, NOT ${areaNotInactiveSql('documents.area_id')} AS area_inactive,
            COALESCE(
              (SELECT al.who_user_id
               FROM activity_log al
@@ -668,6 +678,7 @@ export async function updateDocument(doc, payload, auth) {
         updated = $7,
         visible_to_all = $8
     WHERE id = $1 AND withdrawn_at IS NULL AND state = 'borrador'
+      AND ${areaNotInactiveSql('documents.area_id')}
     RETURNING id
   `, [
     doc.id,
@@ -980,7 +991,7 @@ export async function createDocumentVersion(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const { rows: currentRows } = await client.query('SELECT withdrawn_at FROM documents WHERE id = $1 FOR UPDATE', [doc.id]);
+    const { rows: currentRows } = await client.query(`SELECT withdrawn_at, NOT ${areaNotInactiveSql('documents.area_id')} AS area_inactive FROM documents WHERE id = $1 FOR UPDATE`, [doc.id]);
     assertDocumentActive(currentRows[0]);
 
     const { rows: existingVersion } = await client.query(

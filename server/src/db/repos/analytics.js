@@ -1,5 +1,6 @@
 import { pool, query } from '../pool.js';
 import { addDocumentScope } from './catalog.js';
+import { areaNotInactiveSql } from '../areaRules.js';
 import { canIdentifyAnalyticsUsers } from '../../config/accessRoles.js';
 
 const INTERACTION_TYPES = new Set(['view', 'download']);
@@ -112,7 +113,7 @@ export async function recordDocumentInteraction({
       SELECT d.id
       FROM documents d
       WHERE d.id = $1
-        AND (d.withdrawn_at IS NULL OR EXISTS (
+        AND ((d.withdrawn_at IS NULL AND ${areaNotInactiveSql('d.area_id')}) OR EXISTS (
           SELECT 1 FROM users u WHERE u.id = $2 AND u.role_id = 1
         ))
       FOR UPDATE OF d

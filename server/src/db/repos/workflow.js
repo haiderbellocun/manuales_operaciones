@@ -12,6 +12,7 @@ import {
 } from '../../config/workflowRoles.js';
 import { GENERAL_COORDINATION_AREA_ID } from '../../config/areas.js';
 import { isAdministrator } from '../../config/accessRoles.js';
+import { areaNotInactiveSql } from '../areaRules.js';
 
 function matchesWorkflowArea(userAreaId, documentAreaId) {
   return Number(documentAreaId) === GENERAL_COORDINATION_AREA_ID
@@ -49,7 +50,7 @@ export async function listWorkflow(authUser) {
     LEFT JOIN users au ON au.id = wi.assignee_user_id
     LEFT JOIN users ru ON ru.id = wi.reviewer_user_id
     LEFT JOIN users pu ON pu.id = wi.approver_user_id
-    WHERE ($4::boolean = TRUE OR d.withdrawn_at IS NULL)
+    WHERE ($4::boolean OR (d.withdrawn_at IS NULL AND ${areaNotInactiveSql('d.area_id')}))
     AND ((
       $2::boolean = TRUE
       AND wi.completed_at IS NULL
@@ -78,7 +79,8 @@ export async function listWorkflow(authUser) {
     const isAssigned = Number(w.assignee_user_id) === authUserId;
     const wasReviewedByMe = Number(w.reviewed_by) === authUserId;
     const wasPublishedByMe = Number(w.completed_by) === authUserId;
-    const isOpen = !w.completed_at && !doc.withdrawnAt;
+    const frozen = Boolean(doc.withdrawnAt) || doc.areaInactive;
+    const isOpen = !w.completed_at && !frozen;
     const isReviewerAssignment = isAssigned
       && Number(w.reviewer_user_id) === authUserId
       && matchesWorkflowArea(authUser.area ?? authUser.area_id, doc?.area);
@@ -122,7 +124,7 @@ export async function listWorkflow(authUser) {
         (w.stage === 'revision' && isReviewerAssignment && canActAsReviewer)
         || (w.stage === 'aprobacion' && isApproverAssignment && canApproveAndPublish)
       ),
-      readOnly: Boolean(doc.withdrawnAt) || !isAssigned || wasReviewedByMe || wasPublishedByMe,
+      readOnly: frozen || !isAssigned || wasReviewedByMe || wasPublishedByMe,
       doc,
     };
   }));
@@ -195,7 +197,7 @@ async function getWorkflowForUpdate(client, workflowId) {
 
   const { rows } = await client.query(`
     SELECT wi.*, d.name AS document_name, d.document_number, d.owner_id, d.area_id, d.version, d.withdrawn_at,
-           df.uploaded_by AS creator_user_id
+           df.uploaded_by AS creator_user_id, NOT ${areaNotInactiveSql('d.area_id')} AS area_inactive
     FROM workflow_items wi
     JOIN documents d ON d.id = wi.doc_id
     LEFT JOIN document_files df ON df.doc_id = d.id
@@ -214,11 +216,12 @@ export async function transitionWorkflow(workflowId, action, authUser, comments 
   try {
     await client.query('BEGIN');
     const workflow = await getWorkflowForUpdate(client, workflowId);
-    if (workflow?.withdrawn_at) {
+    if (workflow?.withdrawn_at || workflow?.area_inactive) {
       const administrator = isAdministrator(authUser);
-      const err = new Error(administrator
-        ? 'Restaura el documento antes de continuar su flujo.'
-        : 'Elemento de flujo no encontrado o ya finalizado.');
+      const reason = workflow.area_inactive
+        ? 'El documento pertenece a un area inactiva y su flujo es de solo lectura.'
+        : 'Restaura el documento antes de continuar su flujo.';
+      const err = new Error(administrator ? reason : 'Elemento de flujo no encontrado o ya finalizado.');
       err.statusCode = administrator ? 409 : 404;
       throw err;
     }

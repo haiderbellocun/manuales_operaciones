@@ -232,10 +232,11 @@ export function UploadFlow({ nav, showToast, onUploaded }) {
       : (Number(prev.area) === GENERAL_COORDINATION_AREA_ID ? false : prev.visibleToAll),
   }));
   const canAdmin = hasPermission('administrar');
+  const activeAreas = catalogs.areas.filter(area => area.active !== false);
   const visibleAreas = canAdmin
-    ? catalogs.areas
+    ? activeAreas
     : user?.area
-      ? catalogs.areas.filter(a => (
+      ? activeAreas.filter(a => (
         Number(a.id) === Number(user.area)
         || Number(a.id) === GENERAL_COORDINATION_AREA_ID
       ))
@@ -819,20 +820,22 @@ export function UsersView({ nav, showToast }) {
   const permLabels = { crear: 'Crear', editar: 'Editar', aprobar: 'Aprobar', publicar: 'Publicar', archivar: 'Archivar', consultar: 'Consultar', descargar: 'Descargar', administrar: 'Administrar' };
   const permKeys = Object.keys(permLabels);
   const emptyForm = { name: '', email: '', role: '', area: '', coordination: '', status: 'Activo' };
-  const assignableAreas = useMemo(
+  const userAreas = useMemo(
     () => areas.filter(area => Number(area.id) !== GENERAL_COORDINATION_AREA_ID),
     [areas],
   );
+  const assignableAreas = userAreas.filter(area => area.active !== false);
+  const historicalArea = userAreas.find(area => area.active === false && Number(area.id) === Number(modal?.form.area));
   const userAreaOptions = useMemo(() => [
     {
       value: 'all',
       label: 'Todas las áreas',
-      description: `${assignableAreas.length} áreas asignables`,
+      description: `${userAreas.length} áreas`,
       color: 'var(--brand-700)',
     },
-    ...assignableAreas.map(area => ({
+    ...userAreas.map(area => ({
       value: area.id,
-      label: area.name,
+      label: area.active === false ? `${area.name} (inactiva)` : area.name,
       description: area.abbreviation,
       color: area.color,
     })),
@@ -842,7 +845,7 @@ export function UsersView({ nav, showToast }) {
       description: 'Usuarios pendientes de asignación',
       color: '#9aa59e',
     },
-  ], [assignableAreas]);
+  ], [userAreas]);
   const filteredUsers = useMemo(() => {
     const search = normalizeUserSearch(userSearch);
     return users.filter((listedUser) => {
@@ -1251,7 +1254,7 @@ export function UsersView({ nav, showToast }) {
                 <div className="form-row"><label>Correo CUN *</label><input className="input" type="email" value={modal.form.email} onChange={e => setForm('email', e.target.value)} placeholder="usuario@cun.edu.co" /></div>
                 <div className="form-row"><label>Rol *</label><SelectField value={modal.form.role} onChange={value => setForm('role', value)} placeholder="Seleccionar..." options={roles.map(r => ({ value: r.id, label: r.name }))} /></div>
                 <AreaCoordinationFields
-                  areas={assignableAreas}
+                  areas={historicalArea ? [...assignableAreas, { ...historicalArea, name: `${historicalArea.name} (inactiva)` }] : assignableAreas}
                   coordinations={coordinations}
                   areaValue={modal.form.area || ''}
                   coordinationValue={modal.form.coordination || ''}
@@ -1267,7 +1270,7 @@ export function UsersView({ nav, showToast }) {
                   allowEmptyCoordination={Number(modal.form.role) === OPERATION_ACADEMIC_FULL_ROLE_ID && Number(modal.form.area) === OPERATION_ACADEMIC_AREA_ID}
                   emptyCoordinationLabel="Todas las subcoordinaciones"
                 />
-                <div className="form-row"><label>Estado</label><SelectField value={modal.form.status} onChange={value => setForm('status', value)} options={['Activo', 'Inactivo']} /></div>
+                <div className="form-row"><label>Estado</label><SelectField value={modal.form.status} onChange={value => setForm('status', value)} options={historicalArea ? ['Inactivo'] : ['Activo', 'Inactivo']} /></div>
               </div>
             </div>
             <div className="modal-foot">

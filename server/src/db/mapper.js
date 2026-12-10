@@ -21,6 +21,7 @@ export function mapDocument(
     name: row.name,
     version: row.version,
     state: row.state,
+    areaInactive: row.area_inactive === true,
     withdrawnAt: row.withdrawn_at || null,
     withdrawnBy: row.withdrawn_by || null,
     withdrawalReason: row.withdrawal_reason || '',

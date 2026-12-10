@@ -592,10 +592,11 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
   const viewed = useRef(false);
   const canDownload = hasPermission('descargar');
   const canEditScope = canEditDocumentScope(user, doc, hasPermission('administrar'));
-  const canCreateVersion = !doc?.withdrawnAt && hasPermission('editar')
+  const editable = !doc?.withdrawnAt && !doc?.areaInactive;
+  const canCreateVersion = editable && hasPermission('editar')
     && canEditScope
     && ['publicado', 'vencido', 'archivado'].includes(doc?.state);
-  const canEditDocument = !doc?.withdrawnAt && hasPermission('editar') && canEditScope && doc?.state === 'borrador';
+  const canEditDocument = editable && hasPermission('editar') && canEditScope && doc?.state === 'borrador';
 
   const submitWithdrawal = async (reason) => {
     if (!isGeneralAdmin || savingWithdrawal) return;
@@ -945,11 +946,11 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
             </div>
             <div className="row gap-8 doc-header-actions">
               <button className="btn btn-ghost" onClick={handleToggleFavorite} style={doc.fav ? { color: '#c98a13', borderColor: '#ecd9a8' } : null}><Icon name="star" size={16} />{doc.fav ? 'Favorito' : 'Marcar'}</button>
-              {!doc.withdrawnAt && <button className="btn btn-ghost" onClick={() => requestUpdate(doc)}><Icon name="refresh" size={16} />Solicitar actualización</button>}
+              {editable && <button className="btn btn-ghost" onClick={() => requestUpdate(doc)}><Icon name="refresh" size={16} />Solicitar actualización</button>}
               {canEditDocument && <button className="btn btn-ghost" onClick={openEditModal}><Icon name="edit" size={16} />Editar datos</button>}
               {canCreateVersion && <button className="btn btn-ghost" onClick={openVersionModal}><Icon name="history" size={16} />Nueva versión</button>}
               {canDownload && <button className="btn btn-primary" onClick={handleDownload}><Icon name="download" size={16} />Descargar</button>}
-              {isGeneralAdmin && (
+              {isGeneralAdmin && !doc.areaInactive && (
                 <button
                   className={'btn ' + (doc.withdrawnAt ? 'btn-ghost' : 'btn-danger')}
                   type="button"
@@ -965,7 +966,16 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
         </div>
       </div>
 
-      {doc.withdrawnAt && (
+      {doc.areaInactive && (
+        <div className="withdrawal-notice" role="status">
+          <Icon name="lock" size={20} />
+          <div>
+            <strong>Área inactiva · consulta exclusiva de Administración General</strong>
+            <p>Los archivos, las versiones y el historial se conservan en solo lectura.</p>
+          </div>
+        </div>
+      )}
+      {doc.withdrawnAt && !doc.areaInactive && (
         <div className="withdrawal-notice" role="status">
           <Icon name="lock" size={20} />
           <div>
@@ -1057,7 +1067,7 @@ export function DocDetail({ nav, docId, docs, toggleFav, requestUpdate, showToas
               <div className="spec-row"><span className="k">Número documental</span><span className="v mono">{doc.documentNumber}</span></div>
               <div className="spec-row"><span className="k">Tipo documental</span><span className="v">{type?.name || 'Tipo no disponible'}</span></div>
               <div className="spec-row"><span className="k">Área responsable</span><span className="v">{area?.name || 'No disponible'}{coordination ? ` · ${coordination.name}` : Number(doc.area) === OPERATION_ACADEMIC_AREA_ID ? ' · General' : ''}</span></div>
-              <div className="spec-row"><span className="k">Visibilidad</span><span className="v">{doc.withdrawnAt ? 'Solo Administración General (retirado)' : Number(doc.area) === GENERAL_COORDINATION_AREA_ID ? 'Institucional al publicar' : doc.visibleToAll ? 'Todos los roles' : 'Solo el área'}</span></div>
+              <div className="spec-row"><span className="k">Visibilidad</span><span className="v">{doc.areaInactive ? 'Solo Administración General (área inactiva)' : doc.withdrawnAt ? 'Solo Administración General (retirado)' : Number(doc.area) === GENERAL_COORDINATION_AREA_ID ? 'Institucional al publicar' : doc.visibleToAll ? 'Todos los roles' : 'Solo el área'}</span></div>
               <div className="spec-row"><span className="k">Versión vigente</span><span className="v">v{doc.version}</span></div>
               <div className="spec-row"><span className="k">Estado</span><span className="v"><StateBadge state={doc.state} /></span></div>
               <div className="spec-row"><span className="k">Creación</span><span className="v">{fmtDate(doc.created)}</span></div>

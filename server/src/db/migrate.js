@@ -263,6 +263,8 @@ export async function migrate() {
   `);
 
   await refreshAreaCatalog();
+  const inactiveAreasPath = path.join(__dirname, '..', '..', 'sql', 'migrations', '20261210_007_inactive_operation_areas.sql');
+  await query(fs.readFileSync(inactiveAreasPath, 'utf8'));
 
   await query(`
     INSERT INTO document_versions (
@@ -280,11 +282,15 @@ export async function migrate() {
     SET assignee_user_id = u.id
     FROM users u
     WHERE wi.assignee_user_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
       AND LOWER(wi.assignee) = LOWER(u.name)
   `);
 
   await query(`
-    UPDATE workflow_items
+    UPDATE workflow_items wi
     SET reviewer_user_id = COALESCE(
       reviewer_user_id,
       CASE
@@ -294,6 +300,10 @@ export async function migrate() {
       END
     )
     WHERE reviewer_user_id IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
   `);
 
   await query(`
@@ -315,6 +325,10 @@ export async function migrate() {
       LIMIT 1
     )
     WHERE wi.completed_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
       AND NOT EXISTS (
       SELECT 1
       FROM users current_reviewer
@@ -345,6 +359,10 @@ export async function migrate() {
       LIMIT 1
     )
     WHERE wi.completed_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
       AND NOT EXISTS (
       SELECT 1
       FROM users current_approver
@@ -365,6 +383,10 @@ export async function migrate() {
         )
     WHERE wi.stage = 'revision'
       AND wi.completed_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
   `);
 
   await query(`
@@ -376,6 +398,10 @@ export async function migrate() {
         )
     WHERE wi.stage = 'aprobacion'
       AND wi.completed_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM documents d JOIN areas a ON a.id = d.area_id
+        WHERE d.id = wi.doc_id AND a.active
+      )
   `);
 
   await query(`

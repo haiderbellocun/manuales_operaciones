@@ -1,7 +1,7 @@
 import { query } from '../pool.js';
 import { mapUser } from '../mapper.js';
 import { assertAllowedGoogleEmail } from '../../services/googleIdentity.js';
-import { validateAreaCoordination, getAreaById, areaRequiresCoordination } from '../areaRules.js';
+import { validateAreaCoordination, getAreaById, areaRequiresCoordination, areaNotInactiveSql } from '../areaRules.js';
 import {
   AREA_LEADER_ROLE_ID,
   APPROVER_ROLE_IDS,
@@ -10,7 +10,7 @@ import {
   REVIEWER_ROLE_IDS,
   WORKFLOW_ASSIGNABLE_ROLE_IDS,
 } from '../../config/workflowRoles.js';
-import { GLOBAL_ANALYTICS_ROLE_ID } from '../../config/accessRoles.js';
+import { GLOBAL_ANALYTICS_ROLE_ID, isAdministrator } from '../../config/accessRoles.js';
 import {
   GENERAL_COORDINATION_AREA_ID,
   OPERATION_ACADEMIC_AREA_ID,
@@ -21,14 +21,17 @@ const OPERATION_ACADEMIC_FULL_ROLE_ID = OPERATION_ACADEMIC_COORDINATOR_ROLE_ID;
 
 export async function findByEmail(email) {
   const { rows } = await query(
-    'SELECT * FROM users WHERE LOWER(email) = LOWER($1)',
+    `SELECT u.*, ${areaNotInactiveSql('u.area_id')} AS area_active
+     FROM users u WHERE LOWER(u.email) = LOWER($1)`,
     [email],
   );
   return rows[0] || null;
 }
 
 export async function findById(id) {
-  const { rows } = await query('SELECT * FROM users WHERE id = $1', [Number(id)]);
+  const { rows } = await query(`
+    SELECT u.*, ${areaNotInactiveSql('u.area_id')} AS area_active FROM users u WHERE u.id = $1
+  `, [Number(id)]);
   return rows[0] || null;
 }
 
@@ -49,7 +52,8 @@ export async function getRole(roleId) {
 
 export async function getAuthContext(userId) {
   const { rows } = await query(`
-    SELECT u.id, u.name, u.email, u.role_id, u.area_id, u.coordination_id, u.status, r.name AS role_name, r.perms
+    SELECT u.id, u.name, u.email, u.role_id, u.area_id, u.coordination_id, u.status,
+           r.name AS role_name, r.perms, ${areaNotInactiveSql('u.area_id')} AS area_active
     FROM users u
     JOIN roles r ON r.id = u.role_id
     WHERE u.id = $1
@@ -62,8 +66,12 @@ export async function sanitizeUser(user) {
   return mapUser(user, role?.name || user.role_id, role?.perms || {});
 }
 
-export async function listUsers() {
-  const { rows } = await query('SELECT * FROM users ORDER BY name');
+export async function listUsers(auth) {
+  const { rows } = await query(`
+    SELECT u.* FROM users u
+    WHERE $1::boolean OR ${areaNotInactiveSql('u.area_id')}
+    ORDER BY u.name
+  `, [isAdministrator(auth)]);
   return Promise.all(rows.map(u => sanitizeUser(u)));
 }
 
@@ -242,10 +250,11 @@ export async function updateGoogleProfilePicture(id, picture) {
   return rows[0] || findById(id);
 }
 
-export async function updateUser(id, payload) {
+export async function updateUser(id, payload, auth) {
   const userId = Number(id);
   const current = await findById(userId);
-  if (!current) {
+  const currentArea = current?.area_id ? await getAreaById(current.area_id) : null;
+  if (!current || (currentArea?.active === false && !isAdministrator(auth))) {
     const err = new Error('Usuario no encontrado.');
     err.statusCode = 404;
     throw err;
@@ -268,7 +277,12 @@ export async function updateUser(id, payload) {
   } else {
     nextCoordinationId = null;
   }
-  await assertAreaAssignment(nextAreaId, nextCoordinationId, nextRoleId);
+  const keepingInactiveArea = currentArea?.active === false
+    && nextAreaId === current.area_id
+    && (data.status ?? current.status) === 'Inactivo';
+  if (!keepingInactiveArea) {
+    await assertAreaAssignment(nextAreaId, nextCoordinationId, nextRoleId);
+  }
 
   const next = {
     name: data.name ?? current.name,

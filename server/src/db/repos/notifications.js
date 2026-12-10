@@ -1,4 +1,6 @@
 import { query } from '../pool.js';
+import { areaNotInactiveSql } from '../areaRules.js';
+import { ADMIN_ROLE_ID } from '../../config/accessRoles.js';
 import { sendNotificationEmail } from '../../services/mailer.js';
 
 // Usa el rol vigente del destinatario, incluso cuando sus permisos sean personalizados.
@@ -7,7 +9,9 @@ const VISIBLE_NOTIFICATION = `(n.doc_id IS NULL OR EXISTS (
   FROM documents visible_document
   JOIN users recipient ON recipient.id = n.user_id
   WHERE visible_document.id = n.doc_id
-    AND (visible_document.withdrawn_at IS NULL OR recipient.role_id = 1)
+    AND (recipient.role_id = ${ADMIN_ROLE_ID} OR (
+      visible_document.withdrawn_at IS NULL AND ${areaNotInactiveSql('visible_document.area_id')}
+    ))
 ))`;
 
 function mapNotification(row) {
@@ -46,6 +50,7 @@ async function deliverEmail(notificationId) {
     JOIN users u ON u.id = n.user_id
     LEFT JOIN documents d ON d.id = n.doc_id
     WHERE n.id = $1 AND ${VISIBLE_NOTIFICATION}
+      AND u.status = 'Activo' AND ${areaNotInactiveSql('u.area_id')}
   `, [notificationId]);
   const row = rows[0];
   if (!row) return;
@@ -78,8 +83,10 @@ export async function createNotification({
     SELECT u.id, $2, $3, $4, $5, $6
     FROM users u
     LEFT JOIN documents d ON d.id = $5
-    WHERE u.id = $1
-      AND ($5::int IS NULL OR (d.id IS NOT NULL AND (d.withdrawn_at IS NULL OR u.role_id = 1)))
+    WHERE u.id = $1 AND u.status = 'Activo' AND ${areaNotInactiveSql('u.area_id')}
+      AND ($5::int IS NULL OR (d.id IS NOT NULL AND (
+        u.role_id = ${ADMIN_ROLE_ID} OR (d.withdrawn_at IS NULL AND ${areaNotInactiveSql('d.area_id')})
+      )))
     RETURNING *
   `, [
     Number(userId),

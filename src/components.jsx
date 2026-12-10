@@ -263,7 +263,7 @@ export function AreaTag({ areaId, coordinationId, dot = true }) {
   return (
     <span className="tag">
       {dot && <span className="area-dot" style={{ background: a.color }}></span>}
-      {label}
+      {label}{a.active === false && ' · Inactiva'}
     </span>
   );
 }

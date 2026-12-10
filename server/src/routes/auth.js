@@ -16,10 +16,13 @@ router.post('/google', async (req, res, next) => {
     const { credential } = req.body || {};
     const identity = await verifyGoogleCredential(credential);
     const existingUser = await findByEmail(identity.email);
+    if (existingUser && (existingUser.status !== 'Activo' || existingUser.area_active === false)) {
+      return res.status(403).json({ message: 'Usuario inactivo. Contacta al administrador.' });
+    }
     const user = existingUser
       ? await updateGoogleProfilePicture(existingUser.id, identity.picture)
       : await createGoogleUser(identity);
-    if (user.status !== 'Activo') {
+    if (user.status !== 'Activo' || user.area_active === false) {
       return res.status(403).json({ message: 'Usuario inactivo. Contacta al administrador.' });
     }
 
@@ -38,6 +41,10 @@ router.get('/session', authRequired, async (req, res, next) => {
     const user = await findById(req.user.sub);
     if (!user) return res.status(404).json({ message: 'Usuario no encontrado.' });
     if (!isAllowedGoogleEmail(user.email)) return res.status(401).json({ message: 'Sesion no valida para el dominio institucional permitido.' });
+    if (user.status !== 'Activo' || user.area_active === false) {
+      res.clearCookie(SESSION_COOKIE_NAME, { ...sessionCookieOptions(), maxAge: undefined });
+      return res.status(403).json({ message: 'Usuario inactivo. Contacta al administrador.' });
+    }
     return res.json({ user: await sanitizeUser(user), provider: 'session' });
   } catch (err) {
     return next(err);

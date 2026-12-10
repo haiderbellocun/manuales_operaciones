@@ -1,4 +1,5 @@
 import { hasGlobalReadScope, isAdministrator } from '../config/accessRoles.js';
+import { areaNotInactiveSql } from './areaRules.js';
 import {
   GENERAL_COORDINATION_AREA_ID,
   OPERATION_ACADEMIC_AREA_ID,
@@ -11,7 +12,9 @@ const OPERATION_ACADEMIC_FULL_ROLE_ID = 8;
  * Los marcados con visible_to_all y publicados son visibles para cualquier rol.
  */
 export function addDocumentScope(conditions, params, auth, alias = 'documents') {
-  if (!isAdministrator(auth)) conditions.push(`${alias}.withdrawn_at IS NULL`);
+  if (!isAdministrator(auth)) {
+    conditions.push(`${alias}.withdrawn_at IS NULL`, areaNotInactiveSql(`${alias}.area_id`));
+  }
   if (!auth) return;
 
   const role = Number(auth.role ?? auth.role_id);

@@ -35,7 +35,7 @@ function scopedByArea(auth, items, areaOf) {
 
 router.get('/areas', authRequired, requirePermission('consultar'), async (req, res, next) => {
   try {
-    const areas = await listAreas();
+    const areas = await listAreas(req.auth);
     const scoped = scopedByArea(req.auth, areas, item => item.id);
     const general = areas.find(area => Number(area.id) === GENERAL_COORDINATION_AREA_ID);
     if (general && !scoped.some(area => Number(area.id) === GENERAL_COORDINATION_AREA_ID)) {
@@ -50,7 +50,7 @@ router.get('/areas', authRequired, requirePermission('consultar'), async (req, r
 router.get('/coordinations', authRequired, requirePermission('consultar'), async (req, res, next) => {
   try {
     const areaId = req.query.areaId || req.query.area;
-    const items = await listCoordinations(areaId || null);
+    const items = await listCoordinations(areaId || null, req.auth);
     if (hasGlobalReadScope(req.auth) || !req.auth.area) {
       return res.json(items);
     }
@@ -103,15 +103,15 @@ router.put('/roles/:id', authRequired, requirePermission('administrar'), async (
 
 router.get('/people', authRequired, requirePermission('consultar'), async (req, res, next) => {
   try {
-    res.json(scopedByArea(req.auth, await listPeople(), item => item.area));
+    res.json(scopedByArea(req.auth, await listPeople(req.auth), item => item.area));
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/users', authRequired, requirePermission('administrar'), async (_req, res, next) => {
+router.get('/users', authRequired, requirePermission('administrar'), async (req, res, next) => {
   try {
-    res.json(await listUsers());
+    res.json(await listUsers(req.auth));
   } catch (err) {
     next(err);
   }
@@ -127,7 +127,7 @@ router.post('/users', authRequired, requirePermission('administrar'), async (req
 
 router.put('/users/:id', authRequired, requirePermission('administrar'), async (req, res, next) => {
   try {
-    res.json(await updateUser(req.params.id, req.body || {}));
+    res.json(await updateUser(req.params.id, req.body || {}, req.auth));
   } catch (err) {
     next(err);
   }

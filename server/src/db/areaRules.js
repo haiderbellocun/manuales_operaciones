@@ -1,5 +1,10 @@
 import { query } from './pool.js';
 
+// Accepts SQL column expressions written by the repositories, never request values.
+export function areaNotInactiveSql(areaColumn) {
+  return `NOT EXISTS (SELECT 1 FROM areas inactive_area WHERE inactive_area.id = ${areaColumn} AND NOT inactive_area.active)`;
+}
+
 export async function getAreaById(areaId) {
   const { rows } = await query('SELECT * FROM areas WHERE id = $1', [Number(areaId)]);
   return rows[0] || null;
@@ -26,6 +31,11 @@ export async function validateAreaCoordination(
     throw err;
   }
 
+  if (!area.active) {
+    const err = new Error('El area seleccionada esta inactiva. Selecciona un area activa.');
+    err.statusCode = 409;
+    throw err;
+  }
   const needsCoordination = areaRequiresCoordination(area);
   const coordination = coordinationId ? await getCoordinationById(coordinationId) : null;
 

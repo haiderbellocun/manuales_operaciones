@@ -99,7 +99,7 @@ async function loadActiveAuthUser(req, res) {
   }
 
   const authUser = await getAuthContext(req.user.sub);
-  if (!authUser || authUser.status !== 'Activo') {
+  if (!authUser || authUser.status !== 'Activo' || authUser.area_active === false) {
     res.status(403).json({ message: 'Usuario inactivo o sin acceso al sistema.' });
     return null;
   }

@@ -1,11 +1,15 @@
 import { query } from '../pool.js';
-import { GLOBAL_ANALYTICS_ROLE_ID } from '../../config/accessRoles.js';
+import { GLOBAL_ANALYTICS_ROLE_ID, isAdministrator } from '../../config/accessRoles.js';
 import { addDocumentScope } from '../documentScope.js';
+import { areaNotInactiveSql } from '../areaRules.js';
 
 export { addDocumentScope };
 
-export async function listAreas() {
-  const { rows } = await query('SELECT * FROM areas ORDER BY name');
+export async function listAreas(auth) {
+  const { rows } = await query(
+    'SELECT * FROM areas WHERE $1::boolean OR active ORDER BY name',
+    [isAdministrator(auth)],
+  );
   return rows.map(r => ({
     id: r.id,
     name: r.name,
@@ -13,21 +17,17 @@ export async function listAreas() {
     color: r.color,
     lead: r.lead_name,
     requiresCoordination: r.requires_coordination === true,
+    active: r.active === true,
   }));
 }
 
-export async function listCoordinations(areaId = null) {
-  const params = [];
-  let where = '';
-  if (areaId) {
-    params.push(Number(areaId));
-    where = `WHERE area_id = $${params.length}`;
-  }
+export async function listCoordinations(areaId = null, auth) {
   const { rows } = await query(`
-    SELECT * FROM coordinations
-    ${where}
-    ORDER BY sort_order, name
-  `, params);
+    SELECT c.* FROM coordinations c JOIN areas a ON a.id = c.area_id
+    WHERE ($1::int IS NULL OR c.area_id = $1)
+      AND ($2::boolean OR a.active)
+    ORDER BY c.sort_order, c.name
+  `, [areaId ? Number(areaId) : null, isAdministrator(auth)]);
   return rows.map(r => ({
     id: r.id,
     areaId: r.area_id,
@@ -106,7 +106,7 @@ export async function updateRole(id, payload = {}) {
   return mapRole(rows[0]);
 }
 
-export async function listPeople() {
+export async function listPeople(auth) {
   await query(`
     INSERT INTO people (name, role_title, area_id, coordination_id)
     SELECT u.name, r.name, u.area_id, u.coordination_id
@@ -130,7 +130,11 @@ export async function listPeople() {
       AND u.status = 'Activo'
   `);
 
-  const { rows } = await query('SELECT * FROM people ORDER BY name');
+  const { rows } = await query(`
+    SELECT p.* FROM people p
+    WHERE $1::boolean OR ${areaNotInactiveSql('p.area_id')}
+    ORDER BY p.name
+  `, [isAdministrator(auth)]);
   return rows.map(r => ({
     id: r.id,
     name: r.name,
@@ -228,6 +232,7 @@ export async function getMapDocumentCounts(auth) {
       SELECT a.id, COUNT(d.id)::int AS value
       FROM areas a
       LEFT JOIN documents d ON d.area_id = a.id ${areaJoinScope}
+      WHERE a.active
       GROUP BY a.id
       ORDER BY a.id
     `, areaParams),
@@ -332,6 +337,7 @@ export async function getArea(id) {
     color: r.color,
     lead: r.lead_name,
     requiresCoordination: r.requires_coordination === true,
+    active: r.active === true,
   };
 }
 
